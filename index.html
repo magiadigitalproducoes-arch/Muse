@@ -292,7 +292,7 @@ details.opcional summary{cursor:pointer;font-size:.875rem;font-weight:900;color:
 .borda-vez span{flex:1;height:100%}
 .comecou-caixa{position:absolute;top:.75rem;left:.75rem;z-index:10;display:flex;flex-direction:column;align-items:flex-start;gap:.375rem}
 .comecou-caixa .aguardando{pointer-events:none;border-radius:999px;background:rgba(0,0,0,.65);padding:.375rem .875rem;font-size:.75rem;font-weight:900;white-space:nowrap;color:var(--amber);margin:0}
-.btn-comecou{display:flex;align-items:center;gap:.375rem;border-radius:999px;background:var(--amber);padding:.375rem .875rem;font-size:.75rem;font-weight:900;white-space:nowrap;color:#1a1200;box-shadow:0 8px 24px rgba(0,0,0,.55);min-height:0}
+.btn-comecou{display:flex;align-items:center;gap:.375rem;border-radius:999px;background:var(--amber);padding:.625rem 1.125rem;font-size:.875rem;font-weight:900;white-space:nowrap;color:#1a1200;box-shadow:0 8px 24px rgba(0,0,0,.55);min-height:0}
 .carregando-video{position:absolute;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5rem;background:rgba(0,0,0,.7);padding:0 1.5rem 6rem;text-align:center}
 .btn-tocar-video{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:10;display:flex;align-items:center;gap:.625rem;border-radius:999px;background:#e62117;padding:1rem 2rem;font-size:1.125rem;font-weight:900;white-space:nowrap;color:#fff}
 .letra-sobre{position:absolute;left:0;right:0;bottom:0;z-index:6;padding:2.5rem 1rem .75rem;text-align:center;pointer-events:none;background:linear-gradient(to top,rgba(0,0,0,.88) 55%,transparent)}
@@ -550,8 +550,8 @@ input.tempo{flex:1;min-width:6rem;accent-color:#ff5d73;min-height:40px}
 <button type="button" class="escudo" id="escudoVideo" aria-label="Pausar o vídeo (toque protegido: não abre o YouTube)"></button>
 <div class="borda-vez" id="bordaVez" hidden><span id="borda1"></span><span id="borda2"></span></div>
 <div class="comecou-caixa" id="comecouCaixa" hidden>
-<p class="aguardando" role="status">Aguardando começar a cantar</p>
-<button type="button" class="btn-comecou" id="btnComecou" aria-label="Começou a cantar: liberar a pontuação agora"></button>
+<p class="aguardando" role="status">Pontuação libera sozinha aos 10s de vídeo</p>
+<button type="button" class="btn-comecou pulse-ring" id="btnComecou" aria-label="Começou a cantar: liberar a pontuação agora"></button>
 </div>
 <div class="carregando-video" id="carregandoVideo">
 <span id="carregandoIcone" style="color:#ff5d73"></span>
@@ -581,7 +581,7 @@ input.tempo{flex:1;min-width:6rem;accent-color:#ff5d73;min-height:40px}
 <button type="button" id="btnVelMais" aria-label="Velocidade do vídeo: aumentar"></button>
 </span>
 <button type="button" class="btn-controle btn-sair-max" id="btnMaximizar"></button>
-<button type="button" class="btn-comecou" id="btnComecouMax" aria-label="Começou a cantar: liberar a pontuação agora" hidden></button>
+<button type="button" class="btn-comecou pulse-ring" id="btnComecouMax" aria-label="Começou a cantar: liberar a pontuação agora" hidden></button>
 <button type="button" class="btn-controle" id="btnEscudoMax" hidden style="font-size:.75rem;padding:.375rem .875rem"></button>
 </div>
 <p class="escudo-txt"><span>Anúncio dentro do vídeo é do YouTube e não dá pra bloquear aqui — se aparecer, é só esperar terminar. O toque no vídeo fica protegido pra não abrir o app do YouTube.</span>
@@ -682,6 +682,11 @@ const styleColor=s=>STYLE_COLORS[s]||"#4da3ff";
 const SINGER_COLORS={s1:{fill:"#4da3ff",glow:"rgba(77,163,255,.55)"},s2:{fill:"#ff6ec7",glow:"rgba(255,110,199,.55)"},both:{fill:"#ffb020",glow:"rgba(255,176,32,.5)"},none:{fill:"#aebdd6",glow:"rgba(174,189,214,.4)"}};
 const AUTO_DUET_SEGMENTS=[{end:.15,role:"s1",label:"primeira parte"},{end:.3,role:"s2",label:"segunda parte"},{end:.44,role:"both",label:"refrão"},{end:.56,role:"s2",label:"terceira parte"},{end:.68,role:"s1",label:"quarta parte"},{end:.82,role:"both",label:"refrão"},{end:.86,role:"s1",label:"troca rápida"},{end:.9,role:"s2",label:"troca rápida"},{end:1,role:"both",label:"final — os dois juntos"}];
 const MANUAL_TURN_SECONDS=20;
+/* Pontuação demonstrativa sem letra: libera no botão "Começou a cantar"
+   ou sozinha depois de tantos segundos de vídeo tocando — o que vier
+   primeiro. Sem isso, esquecer o botãozinho = placar zerado a música
+   inteira (foi o que aconteceu na festa). */
+const PONTUACAO_AUTO_SEGUNDOS=10;
 const NEXT_COUNTDOWN_SECONDS=10;
 const CATALOG_PAGE_SIZE=12;
 const YOUTUBE_RATES=[.5,.75,1,1.25,1.5];
@@ -848,7 +853,7 @@ function ligarScoreToggles(raiz){
   $("scoreTogglePalco").innerHTML=htmlScoreToggle();
   $("scoreTogglePalco2").innerHTML=htmlScoreToggle();
   ligarScoreToggles(document);
-  if(session)atualizarCabecalhoCantar();
+  if(session&&S){atualizarCabecalhoCantar();atualizarExplica();atualizarAcoesPalco();atualizarControlesVideo()}
  });
 }
 
@@ -1568,7 +1573,7 @@ let S=null;
 function novoEstadoPalco(item,song){
  const parsed=parseLyrics(song.lyrics||"");
  return{item,song,isDuet:!!item.singer2,player:null,playerReady:false,playerFailed:null,
-  hasPlayed:false,paused:true,elapsed:0,duration:0,score:0,score2:0,
+  hasPlayed:false,paused:true,elapsed:0,duration:0,score:0,score2:0,semApi:false,
   singingStarted:false,singingStartAt:null,tempo:1,shieldOn:true,timerMode:false,
   role:item.singer2?"s1":"both",manualRole:null,manualUntil:0,lastSolo:"s1",
   lastMedia:0,frontier:0,scoreAcc:0,tuning:0,tuning2:0,singingNow:false,
@@ -1645,11 +1650,11 @@ function atualizarExplica(){
      ?"Dueto automático: a letra cadastrada tem [1]/[2]/[ambos], então a vez troca sozinha — azul, rosa e âmbar no refrão, sem tocar em nada. Trocar vez/Refrão são só correção manual: depois de "+MANUAL_TURN_SECONDS+" segundos o automático volta sozinho (ou toca em Automático)."
      :"Dueto automático: sem marcação na letra cadastrada, os versos alternam azul/rosa sozinhos. Pra separar certinho, marca [1], [2] e [ambos] na letra na Biblioteca. Trocar vez/Refrão são só correção manual e o automático volta sozinho depois de "+MANUAL_TURN_SECONDS+" segundos.")
    :"Dueto automático aproximado: sem letra cadastrada, o programa divide a música pela duração do vídeo — primeira parte "+S.item.singer+", segunda "+S.item.singer2+", refrão os dois juntos, alterna de novo e fecha os dois. Você não precisa tocar em nada enquanto canta: quem tá aceso nas bordas do vídeo (azul/rosa, âmbar no refrão) é quem pontua. Trocar vez/Refrão são só correção manual opcional e o automático volta sozinho depois de "+MANUAL_TURN_SECONDS+" segundos. Pra divisão exata, cola a letra com [1]/[2]/[ambos] na Biblioteca."
-    +(scoringEnabled?" O ponto fica parado na vinheta, na contagem e na introdução: só começa quando você tocar em “Começou a cantar”.":"")
+    +(scoringEnabled?" O ponto fica parado na vinheta, na contagem e na introdução: começa quando você tocar em “Começou a cantar” ou sozinha aos 10 segundos de vídeo, o que vier primeiro.":"")
     +" Maximizar deita o palco em tela cheia sem pausar o vídeo — ele gira sozinho na página, mesmo com o celular travado em retrato.";
  }else if(!S.hasLyrics){
   el.textContent="Sem letra cadastrada nesta música — a letra é a do próprio vídeo."
-   +(scoringEnabled?" O ponto fica parado na vinheta, na contagem e na introdução: só começa quando você tocar em “Começou a cantar”.":"")
+   +(scoringEnabled?" O ponto fica parado na vinheta, na contagem e na introdução: começa quando você tocar em “Começou a cantar” ou sozinha aos 10 segundos de vídeo, o que vier primeiro.":"")
    +" Maximizar deita o palco em tela cheia sem pausar o vídeo — ele gira sozinho na página, mesmo com o celular travado em retrato. Pra letra preencher aqui, cola ela na Biblioteca.";
  }else el.textContent="";
  el.hidden=!el.textContent;
@@ -1864,7 +1869,7 @@ function atualizarControlesVideo(){
  $("btnMaximizar").innerHTML=icone(max?I.minimize:I.maximize,19)+(max?"Sair":"Maximizar");
  $("btnMaximizar").setAttribute("aria-label",max?"Sair do palco maximizado":"Maximizar: palco deitado em tela cheia (gira sozinho na página)");
  $("btnMaximizar").setAttribute("aria-pressed",max);
- const esperando=scoringEnabled&&!S.hasLyrics&&!S.singingStarted&&!S.paused&&S.hasPlayed&&!S.playerFailed;
+ const esperando=scoringEnabled&&!S.hasLyrics&&!S.singingStarted&&(!S.playerFailed||S.timerMode);
  $("comecouCaixa").hidden=max||!esperando;
  $("btnComecouMax").hidden=!max||!esperando;
  $("btnEscudoMax").hidden=!max||S.timerMode;
@@ -1885,6 +1890,7 @@ function criarPlayer(){
  if(!S||S.player)return;
  const vid=S.song.vid;
  if(apiPronta&&window.YT&&YT.Player){
+  S.semApi=false;
   $("playerBox").innerHTML='<div id="player"></div>';
   try{
    S.player=new YT.Player("player",{host:"https://www.youtube-nocookie.com",videoId:vid,width:"100%",height:"100%",
@@ -1926,7 +1932,7 @@ function criarPlayer(){
      controles nossos. */
   const origem=ORIGEM?"&origin="+encodeURIComponent(ORIGEM):"";
   $("playerBox").innerHTML='<iframe src="https://www.youtube-nocookie.com/embed/'+vid+'?autoplay=1&rel=0&playsinline=1'+origem+'" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; fullscreen; encrypted-media" allowfullscreen title="Vídeo karaokê do YouTube"></iframe>';
-  S.playerReady=true;S.hasPlayed=true;S.paused=false;
+  S.playerReady=true;S.hasPlayed=true;S.paused=false;S.semApi=true;
   if(S.fallbackTimer)clearInterval(S.fallbackTimer);
   let tentativas=0;
   S.fallbackTimer=setInterval(()=>{
@@ -2053,7 +2059,10 @@ function tickPalco(now){
  const dt=Number.isFinite(raw)?Math.max(0,Math.min(raw,.25)):0;
  S.lastTick=now;
  let playerState=-1;
- if(S.timerMode){
+ if(S.timerMode||(S.semApi&&!S.player)){
+  /* Cronômetro e player reserva sem API: sem getCurrentTime, o tempo
+     anda pelo relógio da página enquanto não pausar — senão a
+     pontuação demonstrativa fica congelada no zero. */
   if(!S.paused)S.elapsed+=dt;
   playerState=S.paused?2:1;
  }else if(S.player&&S.player.getCurrentTime){
@@ -2070,6 +2079,13 @@ function tickPalco(now){
   else if((playerState===2||playerState===0)&&!S.paused)S.paused=true;
  }
  const t=S.elapsed;
+ /* Pontuação demonstrativa: se ninguém tocar em "Começou a cantar",
+    ela libera sozinha depois da vinheta/contagem — placar andando
+    na festa sem depender de lembrar do botão. */
+ if(scoringEnabled&&!S.hasLyrics&&!S.singingStarted&&playerState===1&&t>=PONTUACAO_AUTO_SEGUNDOS){
+  S.singingStarted=true;S.singingStartAt=t;
+  atualizarControlesVideo();atualizarEstrutura();
+ }
  /* Vez do dueto */
  let displayIdx=0,lineProgress=0,statusLabel=null,instrumental=false;
  if(S.hasLyrics&&S.timedLines.length){
