@@ -44,6 +44,7 @@ main.cantando{padding-bottom:1.5rem}
 .confetti{position:absolute;left:0;right:0;top:0;height:20rem;overflow:hidden;pointer-events:none;z-index:20}
 .confetti span{position:absolute;top:0;border-radius:2px;animation:confetti-fall ease-in 1 backwards}
 @keyframes confetti-fall{0%{transform:translate3d(0,-16px,0) rotate(0);opacity:0}10%{opacity:1}85%{opacity:.9}100%{transform:translate3d(14px,300px,0) rotate(620deg);opacity:0}}
+.confete-estouro{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:90}
 @media(prefers-reduced-motion:reduce){.pulse-ring,.mascot,.logo-party,.confetti span,.party-drift,.beam,.particle,.rising-note,.sparkle,.neon-glow{animation:none!important}}
 /* Cabeçalho + navegação */
 header.topo{position:relative;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.75rem 1rem .25rem}
@@ -3207,8 +3208,8 @@ function handleSkip(){
    na hora e "Testar tambores" confere o som. */
 let somNotaLigado=store.get("mk_som_nota")!=="off";
 let somCtx=null,somMaster=null,bufferRuidoCache=null,rufoTimer=null,notaAnim=null;
-let rufoBus=null,rufoSeq=0;
-const RUFO_MS=2600,PAUSA_REVELACAO_MS=450;
+let rufoBus=null,rufoSeq=0,confeteRaf=null;
+const RUFO_MS=3300,PAUSA_REVELACAO_MS=500;
 function htmlSomNotaBtn(){
  return '<button type="button" class="btn-som-nota" data-som-nota aria-pressed="'+somNotaLigado+'">'
   +icone(I.music,16)+(somNotaLigado?"Som da nota ligado":"Som da nota desligado")+"</button>";
@@ -3339,11 +3340,13 @@ function batidaCaixa(destino,t,forca,mao){
  corpo.connect(gc);gc.connect(saida);
  corpo.start(t);corpo.stop(t+.11);
 }
-/* Rufar clássico de suspense: batidas alternadas que aceleram
-   (150ms → 34ms entre batidas) e crescem (crescendo) até o corte
-   seco. Quem chama espera a pausa dramática e revela com
-   prato+aplauso. Tudo agendado no relógio do áudio, pra batida
-   não atrasar nem adiantar. */
+/* Rufar clássico de suspense (estilo efeito de revelação, ~3,8s
+   com a pausa): batidas alternadas que aceleram (170ms → 30ms
+   entre batidas) e crescem forte, segurando o volume baixo no
+   começo e explodindo no fim, até o corte seco. Quem chama
+   espera a pausa dramática e revela com prato+aplauso+confete.
+   Tudo agendado no relógio do áudio, pra batida não atrasar
+   nem adiantar. */
 function tocarRufo(durMs){
  pararRufo();
  if(!somCtx||!somMaster)return;
@@ -3353,13 +3356,13 @@ function tocarRufo(durMs){
  let t=t0,mao=0;
  while(t<t0+dur){
   const p=(t-t0)/dur;
-  const intervalo=.15-.116*Math.pow(p,1.35);
-  const forca=(.25+.75*Math.pow(p,1.55))*(mao?.86:1)*(.94+Math.random()*.12);
+  const intervalo=.17-.14*Math.pow(p,1.5);
+  const forca=(.2+.95*Math.pow(p,1.8))*(mao?.86:1)*(.94+Math.random()*.12);
   try{batidaCaixa(rufoBus,t+(Math.random()-.5)*.003,forca,mao)}catch(e){}
   t+=intervalo;mao^=1;
  }
  /* última batida cheia, bem no corte */
- try{batidaCaixa(rufoBus,t0+dur,1,mao)}catch(e){}
+ try{batidaCaixa(rufoBus,t0+dur,1.18,mao)}catch(e){}
 }
 function pararRufo(){
  if(rufoTimer)clearTimeout(rufoTimer);rufoTimer=null;
@@ -3382,8 +3385,65 @@ function tocarSuspenseCompleto(){
  setTimeout(()=>{if(somNotaLigado&&seq===rufoSeq)tocarRevelacao()},
   RUFO_MS+PAUSA_REVELACAO_MS);
 }
+/* Confete estourando na tela inteira junto com o prato: explosão
+   no centro + dois canhões dos cantos de baixo, papel colorido
+   girando e caindo. Canvas por cima de tudo, sem bloquear toque.
+   Quem prefere menos movimento no aparelho não recebe o efeito. */
+function estourarConfete(){
+ if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+ let cv=document.getElementById("confeteEstouro");
+ if(!cv){
+  cv=document.createElement("canvas");cv.id="confeteEstouro";
+  cv.className="confete-estouro";cv.setAttribute("aria-hidden","true");
+  document.body.appendChild(cv);
+ }
+ const ctx=cv.getContext("2d");if(!ctx)return;
+ const W=window.innerWidth,H=window.innerHeight;
+ const dpr=Math.min(2,window.devicePixelRatio||1);
+ cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+ const cores=["#2f7bff","#ff6ec7","#ffb020","#2ee6a8","#ff5d73","#a78bfa","#ffffff"];
+ const escala=Math.max(.75,Math.min(1.25,H/800));
+ const pecas=[];
+ const lancar=(x,y,angMin,angMax,velMin,velMax,n)=>{
+  for(let i=0;i<n;i++){
+   const ang=(angMin+Math.random()*(angMax-angMin))*Math.PI/180;
+   const vel=(velMin+Math.random()*(velMax-velMin))*escala;
+   pecas.push({x:x,y:y,vx:Math.cos(ang)*vel,vy:Math.sin(ang)*vel,
+    w:5+Math.random()*6,h:8+Math.random()*9,
+    cor:cores[(Math.random()*cores.length)|0],
+    rot:Math.random()*Math.PI,vr:(Math.random()-.5)*14,
+    fase:Math.random()*Math.PI*2,redondo:Math.random()<.25});
+  }
+ };
+ lancar(W/2,H*.42,-170,-10,260,720,90);
+ lancar(-10,H+10,-75,-45,750,1200,55);
+ lancar(W+10,H+10,-135,-105,750,1200,55);
+ if(confeteRaf)cancelAnimationFrame(confeteRaf);
+ const t0=performance.now();let ultimo=t0;
+ const passo=agora=>{
+  const dt=Math.min(.033,(agora-ultimo)/1000);ultimo=agora;
+  const decorrido=(agora-t0)/1000;
+  ctx.clearRect(0,0,W,H);
+  ctx.globalAlpha=decorrido>2?Math.max(0,1-(decorrido-2)/.7):1;
+  pecas.forEach(p=>{
+   p.vy+=780*dt;p.vx*=Math.exp(-1.1*dt);
+   p.x+=p.vx*dt+Math.sin(decorrido*7+p.fase)*36*dt;
+   p.y+=p.vy*dt;p.rot+=p.vr*dt;
+   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);
+   ctx.scale(Math.max(.18,Math.abs(Math.sin(decorrido*9+p.fase))),1);
+   ctx.fillStyle=p.cor;
+   if(p.redondo){ctx.beginPath();ctx.arc(0,0,p.w/2,0,Math.PI*2);ctx.fill()}
+   else ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);
+   ctx.restore();
+  });
+  if(decorrido<2.7)confeteRaf=requestAnimationFrame(passo);
+  else{confeteRaf=null;ctx.clearRect(0,0,W,H)}
+ };
+ confeteRaf=requestAnimationFrame(passo);
+}
 function tocarRevelacao(){
  if(!somCtx||!somMaster||!somNotaLigado)return;
+ estourarConfete();
  const t0=somCtx.currentTime;
  try{
   /* baque grave da revelação, junto com o prato */
@@ -3462,6 +3522,7 @@ function animarNotaComRufo(){
   else{
    notaAnim=null;pararRufo();finalizarNotas();
    if(somNotaLigado)tocarQuandoLiberar(tocarRevelacao);
+   else estourarConfete();
   }
  };
  notaAnim=requestAnimationFrame(passo);
