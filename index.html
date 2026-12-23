@@ -3199,12 +3199,16 @@ function handleSkip(){
 }
 
 
-/* Som da nota: rufar de tambores enquanto a nota sobe e prato/aplauso
-   curto ao revelar, tudo gerado localmente com WebAudio, volume
-   audível (com limitador). Ligado por padrão; pontuação desligada =
-   sem som. Botão desliga na hora e "Testar tambores" confere o som. */
+/* Som da nota: rufar clássico de suspense — caixa com batidas
+   alternadas que aceleram e crescem enquanto a nota sobe, corte
+   seco, breve pausa dramática e prato+aplauso ao revelar. Tudo
+   gerado localmente com WebAudio, volume audível (com limitador).
+   Ligado por padrão; pontuação desligada = sem som. Botão desliga
+   na hora e "Testar tambores" confere o som. */
 let somNotaLigado=store.get("mk_som_nota")!=="off";
 let somCtx=null,somMaster=null,bufferRuidoCache=null,rufoTimer=null,notaAnim=null;
+let rufoBus=null,rufoSeq=0;
+const RUFO_MS=2600,PAUSA_REVELACAO_MS=450;
 function htmlSomNotaBtn(){
  return '<button type="button" class="btn-som-nota" data-som-nota aria-pressed="'+somNotaLigado+'">'
   +icone(I.music,16)+(somNotaLigado?"Som da nota ligado":"Som da nota desligado")+"</button>";
@@ -3284,10 +3288,7 @@ function testarTambores(){
   somNotaLigado=true;store.set("mk_som_nota","on");atualizarBotoesSomNota();
  }
  mostrarAviso("Testando os tambores da nota… se não ouvir nada, confere o volume do notebook/caixa.");
- tocarQuandoLiberar(()=>{
-  tocarRufo(1600);
-  setTimeout(()=>{if(somNotaLigado)tocarRevelacao()},1650);
- });
+ tocarQuandoLiberar(tocarSuspenseCompleto);
 }
 function bufferRuido(){
  if(bufferRuidoCache)return bufferRuidoCache;
@@ -3297,61 +3298,132 @@ function bufferRuido(){
  for(let i=0;i<len;i++)dados[i]=Math.random()*2-1;
  return bufferRuidoCache;
 }
-function batidaRufo(forca){
- if(!somCtx||!somMaster)return;
- const t=somCtx.currentTime;
- const src=somCtx.createBufferSource();src.buffer=bufferRuido();
- const filtro=somCtx.createBiquadFilter();
- filtro.type="bandpass";filtro.frequency.value=1700;filtro.Q.value=.7;
- const g=somCtx.createGain();
- g.gain.setValueAtTime(.0001,t);
- g.gain.exponentialRampToValueAtTime(.6*forca,t+.004);
- g.gain.exponentialRampToValueAtTime(.0001,t+.055);
- src.connect(filtro);filtro.connect(g);g.connect(somMaster);
- src.start(t);src.stop(t+.07);
- const osc=somCtx.createOscillator();
- osc.type="triangle";
- osc.frequency.setValueAtTime(150,t);
- osc.frequency.exponentialRampToValueAtTime(85,t+.05);
- const go=somCtx.createGain();
- go.gain.setValueAtTime(.2*forca,t);
- go.gain.exponentialRampToValueAtTime(.0001,t+.06);
- osc.connect(go);go.connect(somMaster);
- osc.start(t);osc.stop(t+.07);
+/* Uma batida de caixa: fios (ruído filtrado que abre e alonga com a
+   força), corpo da caixa (grave com queda de altura) e o ataque da
+   baqueta. Mãos alternadas: lado, timbre e força levemente
+   diferentes, e o ruído começa num ponto aleatório pra nenhuma
+   batida soar igual à outra — é isso que tira o ar de clique
+   eletrônico e dá o timbre de caixa de verdade. */
+function batidaCaixa(destino,t,forca,mao){
+ const pan=somCtx.createStereoPanner?somCtx.createStereoPanner():null;
+ const saida=pan||destino;
+ if(pan){pan.pan.value=mao?.32:-.32;pan.connect(destino)}
+ const brilho=(1500+1500*forca)*(mao?.92:1);
+ /* fios da caixa */
+ const fios=somCtx.createBufferSource();fios.buffer=bufferRuido();
+ const bp=somCtx.createBiquadFilter();
+ bp.type="bandpass";bp.frequency.value=brilho;bp.Q.value=.55;
+ const gf=somCtx.createGain();
+ const decai=.07+.08*forca;
+ gf.gain.setValueAtTime(.0001,t);
+ gf.gain.exponentialRampToValueAtTime(.55*forca,t+.003);
+ gf.gain.exponentialRampToValueAtTime(.0001,t+decai);
+ fios.connect(bp);bp.connect(gf);gf.connect(saida);
+ fios.start(t,Math.random()*.7);fios.stop(t+decai+.03);
+ /* ataque da baqueta */
+ const ataque=somCtx.createBufferSource();ataque.buffer=bufferRuido();
+ const hp=somCtx.createBiquadFilter();hp.type="highpass";hp.frequency.value=5200;
+ const ga=somCtx.createGain();
+ ga.gain.setValueAtTime(.16*forca,t);
+ ga.gain.exponentialRampToValueAtTime(.0001,t+.018);
+ ataque.connect(hp);hp.connect(ga);ga.connect(saida);
+ ataque.start(t,Math.random()*.7);ataque.stop(t+.03);
+ /* corpo da caixa */
+ const corpo=somCtx.createOscillator();
+ corpo.type="triangle";
+ corpo.frequency.setValueAtTime(192,t);
+ corpo.frequency.exponentialRampToValueAtTime(118,t+.07);
+ const gc=somCtx.createGain();
+ gc.gain.setValueAtTime(.3*forca,t);
+ gc.gain.exponentialRampToValueAtTime(.0001,t+.09);
+ corpo.connect(gc);gc.connect(saida);
+ corpo.start(t);corpo.stop(t+.11);
 }
+/* Rufar clássico de suspense: batidas alternadas que aceleram
+   (150ms → 34ms entre batidas) e crescem (crescendo) até o corte
+   seco. Quem chama espera a pausa dramática e revela com
+   prato+aplauso. Tudo agendado no relógio do áudio, pra batida
+   não atrasar nem adiantar. */
 function tocarRufo(durMs){
  pararRufo();
- const t0=performance.now();
- const passo=()=>{
-  const p=Math.min(1,(performance.now()-t0)/durMs);
-  try{batidaRufo(.35+.65*p)}catch(e){}
-  if(p<1)rufoTimer=setTimeout(passo,95-60*p);
- };
- passo();
+ if(!somCtx||!somMaster)return;
+ rufoSeq++;
+ rufoBus=somCtx.createGain();rufoBus.gain.value=1;rufoBus.connect(somMaster);
+ const dur=durMs/1000,t0=somCtx.currentTime+.03;
+ let t=t0,mao=0;
+ while(t<t0+dur){
+  const p=(t-t0)/dur;
+  const intervalo=.15-.116*Math.pow(p,1.35);
+  const forca=(.25+.75*Math.pow(p,1.55))*(mao?.86:1)*(.94+Math.random()*.12);
+  try{batidaCaixa(rufoBus,t+(Math.random()-.5)*.003,forca,mao)}catch(e){}
+  t+=intervalo;mao^=1;
+ }
+ /* última batida cheia, bem no corte */
+ try{batidaCaixa(rufoBus,t0+dur,1,mao)}catch(e){}
 }
-function pararRufo(){if(rufoTimer)clearTimeout(rufoTimer);rufoTimer=null}
+function pararRufo(){
+ if(rufoTimer)clearTimeout(rufoTimer);rufoTimer=null;
+ rufoSeq++;
+ if(rufoBus&&somCtx){
+  const bus=rufoBus;rufoBus=null;
+  try{
+   const t=somCtx.currentTime;
+   bus.gain.cancelScheduledValues(t);
+   bus.gain.setValueAtTime(bus.gain.value,t);
+   bus.gain.linearRampToValueAtTime(0,t+.03);
+   setTimeout(()=>{try{bus.disconnect()}catch(e){}},120);
+  }catch(e){}
+ }
+}
+/* Suspense completo: rufar, pausa dramática e revelação */
+function tocarSuspenseCompleto(){
+ tocarRufo(RUFO_MS);
+ const seq=rufoSeq;
+ setTimeout(()=>{if(somNotaLigado&&seq===rufoSeq)tocarRevelacao()},
+  RUFO_MS+PAUSA_REVELACAO_MS);
+}
 function tocarRevelacao(){
  if(!somCtx||!somMaster||!somNotaLigado)return;
  const t0=somCtx.currentTime;
  try{
-  /* prato */
+  /* baque grave da revelação, junto com o prato */
+  const baque=somCtx.createOscillator();baque.type="sine";
+  baque.frequency.setValueAtTime(96,t0);
+  baque.frequency.exponentialRampToValueAtTime(48,t0+.32);
+  const gb=somCtx.createGain();
+  gb.gain.setValueAtTime(.38,t0);
+  gb.gain.exponentialRampToValueAtTime(.0001,t0+.38);
+  baque.connect(gb);gb.connect(somMaster);
+  baque.start(t0);baque.stop(t0+.42);
+  /* prato: lavagem de ruído agudo com brilho metálico */
   const src=somCtx.createBufferSource();src.buffer=bufferRuido();
-  const hp=somCtx.createBiquadFilter();hp.type="highpass";hp.frequency.value=6200;
+  const hp=somCtx.createBiquadFilter();hp.type="highpass";hp.frequency.value=5600;
   const g=somCtx.createGain();
   g.gain.setValueAtTime(.0001,t0);
-  g.gain.exponentialRampToValueAtTime(.55,t0+.01);
-  g.gain.exponentialRampToValueAtTime(.0001,t0+1.3);
+  g.gain.exponentialRampToValueAtTime(.5,t0+.008);
+  g.gain.exponentialRampToValueAtTime(.12,t0+.5);
+  g.gain.exponentialRampToValueAtTime(.0001,t0+1.7);
   src.connect(hp);hp.connect(g);g.connect(somMaster);
-  src.start(t0);src.stop(t0+1.4);
-  /* aplauso curto */
-  for(let i=0;i<30;i++){
-   const t=t0+.05+Math.random()*.8;
+  src.start(t0,Math.random()*.5);src.stop(t0+1.8);
+  [7400,10100,13300].forEach(f=>{
+   const parcial=somCtx.createOscillator();parcial.type="square";
+   parcial.frequency.value=f;
+   const php=somCtx.createBiquadFilter();php.type="highpass";php.frequency.value=6500;
+   const gp2=somCtx.createGain();
+   gp2.gain.setValueAtTime(.045,t0);
+   gp2.gain.exponentialRampToValueAtTime(.0001,t0+.9);
+   parcial.connect(php);php.connect(gp2);gp2.connect(somMaster);
+   parcial.start(t0);parcial.stop(t0+1);
+  });
+  /* aplauso: palmas espalhadas, mais densas no começo */
+  for(let i=0;i<44;i++){
+   const t=t0+.04+Math.pow(Math.random(),1.4)*1.15;
    const palma=somCtx.createBufferSource();palma.buffer=bufferRuido();
    const bp=somCtx.createBiquadFilter();
    bp.type="bandpass";bp.frequency.value=1000+Math.random()*1800;bp.Q.value=1.2;
    const gp=somCtx.createGain();
    gp.gain.setValueAtTime(.0001,t);
-   gp.gain.exponentialRampToValueAtTime(.2,t+.008);
+   gp.gain.exponentialRampToValueAtTime(.16+Math.random()*.1,t+.008);
    gp.gain.exponentialRampToValueAtTime(.0001,t+.08);
    palma.connect(bp);bp.connect(gp);gp.connect(somMaster);
    palma.start(t,Math.random()*.8,.1);
@@ -3373,17 +3445,20 @@ function animarNotaComRufo(){
  if(!els.length)return;
  const reduz=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
  if(reduz){finalizarNotas();
-  if(somNotaLigado)tocarQuandoLiberar(()=>{tocarRufo(1200);setTimeout(()=>{if(somNotaLigado)tocarRevelacao()},1250)});
+  if(somNotaLigado)tocarQuandoLiberar(tocarSuspenseCompleto);
   return}
  els.forEach(el=>{el.textContent="0"});
- const dur=1900,t0=performance.now();
- if(somNotaLigado)tocarQuandoLiberar(()=>{const resta=dur-(performance.now()-t0);if(resta>150)tocarRufo(resta)});
+ /* a nota sobe durante o rufar, segura na pausa dramática e só
+    revela o valor cheio junto com o prato */
+ const dur=RUFO_MS+PAUSA_REVELACAO_MS,t0=performance.now();
+ if(somNotaLigado)tocarQuandoLiberar(()=>{const resta=RUFO_MS-(performance.now()-t0);if(resta>150)tocarRufo(resta)});
  const passo=agora=>{
-  const p=Math.min(1,(agora-t0)/dur),e=1-Math.pow(1-p,3);
+  const decorrido=agora-t0;
+  const p=Math.min(1,decorrido/RUFO_MS),e=(1-Math.pow(1-p,3))*.97;
   els.forEach(el=>{
    el.textContent=Math.round(Number(el.dataset.notaFinal)*e).toLocaleString("pt-BR");
   });
-  if(p<1)notaAnim=requestAnimationFrame(passo);
+  if(decorrido<dur)notaAnim=requestAnimationFrame(passo);
   else{
    notaAnim=null;pararRufo();finalizarNotas();
    if(somNotaLigado)tocarQuandoLiberar(tocarRevelacao);
